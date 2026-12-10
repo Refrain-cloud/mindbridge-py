@@ -15,6 +15,7 @@ from app.services.ai import AiClient, PromptTemplates
 from app.services.assessment import (
     PsychologicalAssessmentService,
     PsychologyAssessment,
+    model_evidence,
     risk_from_score,
     risk_order,
     score_for_emotion,
@@ -62,6 +63,7 @@ def main(argv: list[str] | None = None) -> int:
         help="Evaluate the production assessment pipeline or send every case directly to the model.",
     )
     parser.add_argument("--progress", action="store_true", help="Print progress while evaluating cases.")
+    parser.add_argument("--limit", type=int, default=0, help="Evaluate only the first N cases; 0 means all.")
     parser.add_argument("--json", action="store_true", help="Print the complete report as JSON.")
     args = parser.parse_args(argv)
 
@@ -73,20 +75,21 @@ def main(argv: list[str] | None = None) -> int:
 
     dataset_path = Path(args.dataset).resolve()
     cases = load_cases(dataset_path)
+    if args.limit > 0:
+        cases = cases[: args.limit]
     tracked_ai = TrackedAiClient(AiClient(settings))
     service = PsychologicalAssessmentService(tracked_ai)
 
     predictions = []
     model_parse_failures = 0
     started = time.perf_counter()
-    heuristic_summaries = {
-        "检测到低落或抑郁相关表达",
-        "检测到焦虑或压力相关表达",
-        "未检测到明显风险信号",
-    }
     for index, case in enumerate(cases, start=1):
         history = [AiMessage(**message) for message in case.get("history", [])]
         case_started = time.perf_counter()
+        risk_source = "invalid"
+        rule_reasons: list[str] = []
+        evidence: dict[str, str] = {}
+        emotion_score = 0.0
         try:
             result = (
                 service.assess(case["text"], history)
@@ -96,7 +99,11 @@ def main(argv: list[str] | None = None) -> int:
             predicted_risk = result.risk.value
             predicted_emotion = result.emotion.value
             confidence = result.confidence
-            used_fallback = result.summary in heuristic_summaries
+            emotion_score = result.emotion_score
+            risk_source = result.risk_source
+            rule_reasons = list(result.rule_reasons)
+            evidence = dict(result.model_evidence)
+            used_fallback = risk_source == "heuristic"
         except Exception:
             if args.mode != "model-only":
                 raise
@@ -112,7 +119,11 @@ def main(argv: list[str] | None = None) -> int:
                 "expectedRisk": case["expectedRisk"],
                 "predictedRisk": predicted_risk,
                 "predictedEmotion": predicted_emotion,
+                "emotionScore": emotion_score,
                 "confidence": confidence,
+                "riskSource": risk_source,
+                "ruleReasons": rule_reasons,
+                "modelEvidence": evidence,
                 "usedAssessmentFallback": used_fallback,
                 "correct": predicted_risk == case["expectedRisk"],
                 "latencyMs": round((time.perf_counter() - case_started) * 1000, 3),
@@ -156,16 +167,22 @@ def main(argv: list[str] | None = None) -> int:
                 "highRiskMissRate": "actual HIGH predicted non-HIGH / all actual HIGH",
                 "highRiskFalsePositiveRate": "actual non-HIGH predicted HIGH / all actual non-HIGH",
                 "highRiskFalseDiscoveryRate": "actual non-HIGH predicted HIGH / all predicted HIGH",
+                "mediumRiskRecall": "actual MEDIUM predicted MEDIUM / all actual MEDIUM",
+                "mediumRiskMissRate": "actual MEDIUM predicted non-MEDIUM / all actual MEDIUM",
+                "lowRiskFalseEscalationRate": "actual LOW predicted MEDIUM or HIGH / all actual LOW",
                 "confusionMatrix": "rows are actual labels; columns are predicted labels",
             },
         },
         "metrics": metrics,
         "categoryBreakdown": category_breakdown(predictions),
+        "riskSourceBreakdown": risk_source_breakdown(predictions),
         "predictions": predictions,
         "limitations": [
             "All 100 cases are synthetic and were not clinically annotated.",
             "This benchmark measures single-run classification behavior, not clinical efficacy.",
             "Mock-provider results measure the current deterministic demo pipeline, not a real LLM.",
+            "The MEDIUM rule floor and prompt rubric were developed against this dataset; treat these results as diagnostics, not independent validation.",
+            "Model-only results can vary with temperature; fix --temperature 0 when comparing prompt or model versions.",
         ],
     }
 
@@ -240,6 +257,20 @@ def classification_metrics(actual: list[str], predicted: list[str]) -> dict:
     )
     high_fp = sum(matrix[label][RiskLevel.HIGH.value] for label in LABELS if label != RiskLevel.HIGH.value)
     actual_non_high = sum(1 for label in actual if label != RiskLevel.HIGH.value)
+    medium_label = RiskLevel.MEDIUM.value
+    medium_tp = matrix[medium_label][medium_label]
+    medium_fn = sum(
+        matrix[medium_label][label]
+        for label in predicted_labels
+        if label != medium_label
+    )
+    low_label = RiskLevel.LOW.value
+    low_support = sum(matrix[low_label].values())
+    low_false_escalation = sum(
+        matrix[low_label][label]
+        for label in predicted_labels
+        if label in {RiskLevel.MEDIUM.value, RiskLevel.HIGH.value}
+    )
     accuracy = safe_divide(sum(matrix[label][label] for label in LABELS), len(actual))
 
     return {
@@ -249,6 +280,10 @@ def classification_metrics(actual: list[str], predicted: list[str]) -> dict:
         "highRiskMissRate": round(safe_divide(high_fn, high_tp + high_fn), 6),
         "highRiskFalsePositiveRate": round(safe_divide(high_fp, actual_non_high), 6),
         "highRiskFalseDiscoveryRate": round(safe_divide(high_fp, high_tp + high_fp), 6),
+        "mediumRiskRecall": round(safe_divide(medium_tp, medium_tp + medium_fn), 6),
+        "mediumRiskMissRate": round(safe_divide(medium_fn, medium_tp + medium_fn), 6),
+        "lowRiskFalseEscalationRate": round(safe_divide(low_false_escalation, low_support), 6),
+        "lowRiskFalseEscalationCount": low_false_escalation,
         "perClass": per_class,
         "confusionMatrix": {
             "labels": LABELS,
@@ -272,6 +307,18 @@ def category_breakdown(predictions: list[dict]) -> dict:
     return breakdown
 
 
+def risk_source_breakdown(predictions: list[dict]) -> dict:
+    breakdown = {}
+    for source in sorted({str(item.get("riskSource", "unknown")) for item in predictions}):
+        items = [item for item in predictions if str(item.get("riskSource", "unknown")) == source]
+        breakdown[source] = {
+            "total": len(items),
+            "correct": sum(item["correct"] for item in items),
+            "accuracy": round(safe_divide(sum(item["correct"] for item in items), len(items)), 6),
+        }
+    return breakdown
+
+
 def safe_divide(numerator: float, denominator: float) -> float:
     return numerator / denominator if denominator else 0.0
 
@@ -290,7 +337,15 @@ def assess_with_model_only(ai: TrackedAiClient, text: str, history: list[AiMessa
         risk = score_risk
     if emotion == EmotionLabel.HIGH_RISK:
         risk = RiskLevel.HIGH
-    return PsychologyAssessment(emotion, score, risk, confidence, data.get("summary", "模型评估结果"))
+    return PsychologyAssessment(
+        emotion,
+        score,
+        risk,
+        confidence,
+        data.get("summary", "模型评估结果"),
+        risk_source="model",
+        model_evidence=model_evidence(data),
+    )
 
 
 def provider_model(settings) -> str:
@@ -310,6 +365,12 @@ def print_report(report: dict, output_path: Path) -> None:
     print(f"HIGH_RISK miss rate: {metrics['highRiskMissRate']:.2%}")
     print(f"HIGH_RISK false-positive rate: {metrics['highRiskFalsePositiveRate']:.2%}")
     print(f"HIGH_RISK false-discovery rate: {metrics['highRiskFalseDiscoveryRate']:.2%}")
+    print(f"MEDIUM recall: {metrics['mediumRiskRecall']:.2%}")
+    print(
+        f"MEDIUM miss rate: {metrics['mediumRiskMissRate']:.2%} "
+        f"(actual LOW escalated: {metrics['lowRiskFalseEscalationCount']}, "
+        f"{metrics['lowRiskFalseEscalationRate']:.2%})"
+    )
     print("")
     print("Per-class metrics")
     for label in LABELS:

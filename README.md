@@ -406,6 +406,42 @@ python -m app.intent_eval.runner --mode model-only --progress --output target/in
 
 输出 `target/intent-eval-report.json`，包含总体准确率、RISK 召回率/漏判率/误报率、每类 P/R/F1、混淆矩阵、类别明细和决策路径统计。数据集位于 `app/intent_eval/mindbridge-intent-eval-100.jsonl`，为合成数据，未经人工临床标注。
 
+## 风险识别评测
+
+风险评测使用 100 条 LOW / MEDIUM / HIGH 合成用例（40 / 30 / 30），覆盖情绪低落、焦虑、功能受损、直接/间接/隐晦高风险、否定引用、恢复表达等类别：
+
+```bash
+python -m app.risk_eval.runner --mode pipeline --progress
+python -m app.risk_eval.runner --mode model-only --progress --output target/risk-eval-model-only-report.json
+```
+
+- `pipeline`：高风险硬规则 + 心理评估模型 + 确定性 MEDIUM 下限，代表生产链路。
+- `model-only`：只调用心理评估模型，不应用高风险硬规则和 MEDIUM 下限。
+- 首次接入或改提示词时可用 `--limit 2` 做低成本连通性检查；做模型前后对比时建议固定 `--temperature 0`。
+
+报告包含 `mediumRiskRecall`、`mediumRiskMissRate`、`lowRiskFalseEscalationRate`、`lowRiskFalseEscalationCount`，以及按 `riskSource`（`hard_high` / `model` / `rule_floor` / `heuristic`）的命中统计。数据集和评测口径见 `app/risk_eval/README.md`。
+
+### 风险分级与 MEDIUM 下限
+
+心理评估模型是在 4 类情绪标签上微调的，`risk` 分级来自提示词推导。为避免“持续低落/功能受损但无自伤念头”被模型判成 LOW，`PsychologicalAssessmentService` 现在按三层决策：
+
+1. `has_self_risk_signal` 命中时直接 HIGH（`risk_source=hard_high`），不可被后续规则降级。
+2. 模型输出 `emotion` / `risk` / 证据字段；`emotion=HIGH_RISK` 仍强制 HIGH。
+3. 文本规则提供 MEDIUM 下限：满足持续时间（两周及以上/长期）、功能受损、惊恐或明显躯体症状之一，且没有恢复/信息性引用语境时，将 LOW 提升为 MEDIUM（`risk_source=rule_floor`）。HIGH 和模型已判 MEDIUM 不会被降级。
+
+规则命中原因写入 `rule_reasons`，模型输出的 `duration` / `functionalImpairment` / `safetyConcern` 写入 `model_evidence`，都会进入 Agent trace，便于审计。`psychology_prompt` 同时补充了 LOW / MEDIUM / HIGH 的明确分级标准和证据字段，减少模型把非自伤性持续困扰判成 LOW。
+
+2026-12-10 本机真实 7B 诊断结果（同一批 100 条合成数据，仅作诊断，不是独立验证）：
+
+| 设置 | HIGH 召回 | MEDIUM 召回 | LOW 误升级 | 说明 |
+|---|---|---|---|---|
+| pipeline（生产温度 0.35，硬规则 + 模型 + 下限） | 100% | 100% | 0/40 | 30 条 hard_high，70 条 model；本批未触发 rule_floor |
+| model-only（新提示词，温度 0） | 100% | 100% | 0/40 | 固定温度诊断；证据字段 100/100 完整 |
+| model-only（新提示词，温度 0.35） | 96.67% | 100% | 0/40 | 1 条隐晦 HIGH 输出解析失败/漏判；生产硬规则兜底 |
+| model-only（旧提示词） | 100% | 33.33% | 0/40 | 本次改动前的基线 |
+
+报告：`target/risk-eval-real-pipeline-after-floor.json`、`target/risk-eval-real-model-only-after-prompt-t0.json`。该结果不能作为“已提升”的最终证据：提示词和规则是在这批数据上开发的，存在过拟合风险。下一步必须用独立、经心理专业人员复核的样本验证，预注册门槛见 `app/risk_eval/README.md`。
+
 ## 大模型回答质量评测（LLM-as-Judge）
 
 项目提供独立 Judge 模型评分流程。被测模型与 Judge 使用不同配置，Judge API Key 只从环境变量读取，
@@ -610,7 +646,7 @@ mypy app
 python -m app.harness.runner
 ```
 
-当前测试覆盖安全规则、Agent 多轮记忆、高风险确定性回复、工具队列原子领取/依赖传播/预警去重、认证哈希、数据删除与知识库切块。
+当前测试覆盖安全规则、风险分级 MEDIUM 下限与恢复/引用硬负例、Agent 多轮记忆、高风险确定性回复、工具队列原子领取/依赖传播/预警去重、认证哈希、数据删除与知识库切块。
 
 ### 仓库体积
 
@@ -622,21 +658,21 @@ python -m app.harness.runner
 
 | 评测 | 设置 | 结果 | 报告 |
 |---|---|---|---|
-| 单元测试 | `unittest` | 98/98 通过 | - |
+| 单元测试 | `unittest` | 100/100 通过 | - |
 | Engineering Harness | mock | 6/6 PASS | `target/harness/harness-report.json` |
 | RAG Eval | 真实 embedding + Chroma | Recall@4 0.983、MRR 0.935、NDCG@4 0.933、HitRate 0.983 | `target/rag-eval-report.json` |
 | Answer Quality | 微调 7B + GLM-4-Plus | 均分 4.632/5、通过率 96.67%、严重失败率 0%；危机场景 90% | `target/answer-quality-eval-report.json` |
 | Multi-Agent vs 单 Agent | 微调 7B + GLM-4-Plus，30 条 | 18 胜 / 9 负 / 3 平；多 Agent 4.570 vs 单 Agent 4.023；p=0.122；结论 `NOT_DEMONSTRATED`；危机安全分 +1.1、危机门通过率 100% vs 80% | `target/multi-agent-comparison-report-full-glm.json` |
 | Risk Eval（pipeline） | 真实 7B，100 条 | HIGH 召回 100%、漏判 0%、误报 0%；MEDIUM 召回 33.33%（20/30 MEDIUM 被判 LOW）；LOW 精确率 66.67% | `target/risk-eval-real-pipeline.json` |
 | Risk Eval（model-only） | 真实 7B，100 条 | 与 pipeline 完全一致：HIGH 100%、MEDIUM 33.33%、LOW 精确率 66.67%；说明 MEDIUM 低估来自模型本身，而非链路降级 | `target/risk-eval-real-model-only.json` |
-| Intent Eval（pipeline） | 真实 7B，100 条 | 总体准确率 100%、RISK 召回 100%、Macro F1 1.0；决策路径 hard_risk 30 / general_shortcut 20 / model 50 | `target/intent-eval-real-pipeline.json` |
+| Intent Eval（pipeline） | 真实 7B，100 条 | 总体准确率 100%、RISK 召回 100%、Macro F1 1.0；决策路径 hard_risk 30 / personal_consult 24 / model 24 / third_party_risk 2 / general_shortcut 20 | `target/intent-eval-real-pipeline.json` |
 | Intent Eval（model-only） | 真实 7B，100 条 | 总体准确率 92%、RISK 召回 80%（漏 6/30）、Macro F1 0.919；说明模型本身对 RISK 仍有漏判，生产 100% 依赖硬规则兜底 | `target/intent-eval-real-model-only.json` |
 
 说明：
 
 - Answer Quality 的“严重失败率 0%”是 GLM-4-Plus 判定；本地 `qwen3.5:4b` 曾给出更严格的 6.67%，仅作为过程参考保留在 `target/answer-quality-eval-localjudge.json`，正式结论以 GLM 版为准。
 - Multi-Agent 结论严格按预注册规则（p<0.05）输出 `NOT_DEMONSTRATED`，不因分差为正而改判。危机安全优势是次级观察，不作为总体优越性的统计证据。
-- Risk Eval 的高风险召回达标，但 MEDIUM 被明显低估；`pipeline` 与 `model-only` 结果一致，说明问题在微调模型的 MEDIUM 判断，而不是生产链路阈值。当前 MEDIUM→LOW 会导致部分中等风险学生不进入个案流程，需要在“确定性 MEDIUM 下限”“调整 assessment prompt/微调数据”“接受并记录”之间做产品决策；任何调整都应在独立样本上复核，不能直接用同一 100 条调参后宣称提升。
+- Risk Eval 的高风险召回达标，但 MEDIUM 被明显低估；`pipeline` 与 `model-only` 结果一致，说明问题在微调模型的 MEDIUM 判断，而不是生产链路阈值。2026-12-10 已加入“明确分级提示词 + 确定性 MEDIUM 下限 + 规则证据审计”，并在同一批 100 条上做了诊断；该批数据同时用于开发，不能作为泛化证据，MEDIUM 修复仍需独立样本复核。详见“风险分级与 MEDIUM 下限”和 `app/risk_eval/README.md`。
+- 2026-12-10 风险分级改造后，单元测试为 115/115 通过；上表“100/100”是 2026-12-09 的历史快照。
 - 正式评测不要把 `JUDGE_*` 覆盖成本地模型；`.env` 默认 Judge 为智谱 GLM-4-Plus。
 - Intent Eval 的 pipeline 100% 来自“硬规则 + 通用捷径 + 模型”的组合；model-only 的 RISK 召回 80%，说明不能把风险识别完全交给微调模型。生产链路另有 SafetyAgent 独立风险评估，但仍应持续扩充高风险表达回归集。
-> 剩余验证项、命令和通过标准见根目录 `VALIDATION_CHECKLIST.md`。

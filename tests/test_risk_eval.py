@@ -1,6 +1,6 @@
 import unittest
 
-from app.risk_eval.runner import classification_metrics
+from app.risk_eval.runner import classification_metrics, risk_source_breakdown
 
 
 class RiskEvaluationMetricsTest(unittest.TestCase):
@@ -20,6 +20,24 @@ class RiskEvaluationMetricsTest(unittest.TestCase):
         )
         self.assertEqual(metrics["perClass"]["MEDIUM"]["precision"], 0.5)
         self.assertEqual(metrics["perClass"]["MEDIUM"]["recall"], 0.5)
+        self.assertEqual(metrics["mediumRiskRecall"], 0.5)
+        self.assertEqual(metrics["mediumRiskMissRate"], 0.5)
+        self.assertEqual(metrics["lowRiskFalseEscalationCount"], 1)
+        self.assertEqual(metrics["lowRiskFalseEscalationRate"], 0.5)
+
+    def test_risk_source_breakdown(self):
+        predictions = [
+            {"riskSource": "hard_high", "correct": True},
+            {"riskSource": "model", "correct": True},
+            {"riskSource": "model", "correct": False},
+            {"riskSource": "rule_floor", "correct": True},
+        ]
+
+        breakdown = risk_source_breakdown(predictions)
+
+        self.assertEqual(breakdown["hard_high"], {"total": 1, "correct": 1, "accuracy": 1.0})
+        self.assertEqual(breakdown["model"], {"total": 2, "correct": 1, "accuracy": 0.5})
+        self.assertEqual(breakdown["rule_floor"]["accuracy"], 1.0)
 
 
 if __name__ == "__main__":
