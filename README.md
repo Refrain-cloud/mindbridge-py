@@ -33,7 +33,13 @@ app/
 ├── knowledge/       # 内置校园心理知识库
 ├── mcp_tools/       # MCP 工具服务
 ├── models/          # SQLAlchemy 实体
+├── agent_eval/      # 多 Agent 对照评测
+├── answer_eval/     # 回答质量 LLM-as-Judge 评测
+├── evaluation/      # 评测通用数据集、生成与 Judge
+├── harness/         # 工程验证 harness
+├── intent_eval/     # 意图识别评测
 ├── rag_eval/        # RAG 评测脚本和数据集
+├── risk_eval/       # 风险分级评测、标注规范和 holdout
 ├── schemas/         # Pydantic DTO
 ├── services/        # AI、聊天、知识库、评估、报告、工具服务
 └── static/          # 原生前端页面
@@ -45,9 +51,12 @@ scripts/
 ├── run-dev.sh
 ├── start-ollama.sh
 ├── create-finetuned-model.sh
+├── migrate.sh
 └── package-release.sh
 
 migrations/          # Alembic 版本化数据库迁移
+tests/               # unittest 回归用例
+skills/              # 标准 Skill 定义
 alembic.ini
 pyproject.toml       # ruff / mypy / pytest 配置
 requirements-dev.txt # 开发与检查依赖
