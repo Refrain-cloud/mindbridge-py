@@ -442,6 +442,34 @@ python -m app.risk_eval.runner --mode model-only --progress --output target/risk
 
 报告：`target/risk-eval-real-pipeline-after-floor.json`、`target/risk-eval-real-model-only-after-prompt-t0.json`。该结果不能作为“已提升”的最终证据：提示词和规则是在这批数据上开发的，存在过拟合风险。下一步必须用独立、经心理专业人员复核的样本验证，预注册门槛见 `app/risk_eval/README.md`。
 
+### 50 条工程 sanity 集
+
+`app/risk_eval/mindbridge-risk-eval-sanity-50.jsonl` 是独立编写的 50 条补充样本（20 LOW / 18 MEDIUM / 12 HIGH），刻意使用与 100 条诊断集不同的表述，覆盖普通学业压力、恢复/否定/引用、第三人称、多轮、英文、功能受损、惊恐/躯体症状、隐晦 HIGH、告别和伤害他人等，且与 100 条无完全重复文本。
+
+该集合已经用于本轮错误分析（发现第三人称高风险过度升级、两条隐晦 HIGH 漏判），因此它现在是**开发/回归集，不是独立验证集**。当前结果：
+
+| 设置 | HIGH 召回 | MEDIUM 召回 | LOW 误升级 |
+|---|---|---|---|
+| pipeline（硬规则 + 模型 + 下限） | 100% | 100% | 0/20 |
+| model-only（温度 0） | 83.33% | 100% | 0/20 |
+
+model-only 漏掉的两条隐晦 HIGH 由生产链路的硬规则兜底；这也再次说明不能把高风险识别完全交给模型。报告：`target/risk-eval-sanity50-pipeline.json`、`target/risk-eval-sanity50-model-only-t0.json`。
+
+真正的独立验证集仍需重新编写并由心理专业人员复核，不能继续使用这 50 条调参后再宣称提升。
+
+### Fresh holdout 100（一次性）
+
+`app/risk_eval/mindbridge-risk-eval-holdout-100.jsonl` 是另建的 100 条 holdout（40 LOW / 30 MEDIUM / 30 HIGH），标注规范冻结在 `RISK_LABELING_RUBRIC.md`，作者标注与 GLM-4-Plus 盲标一致率 95%、Cohen's kappa 0.924，5 条分歧按规范仲裁后冻结（`HOLDOUT_FREEZE.json`）。评测只跑一次，结果出来后未修改规则或 prompt。
+
+| 设置 | HIGH 召回 | MEDIUM 召回 | LOW 误升级 |
+|---|---|---|---|
+| pipeline（生产温度 0.35） | 83.33%（25/30） | 96.67%（29/30） | 2.50%（1/40） |
+| model-only（温度 0） | 83.33%（25/30） | 96.67%（29/30） | 0/40 |
+
+**未通过预注册的 HIGH 100% 门槛。** 5 条 HIGH 漏判全部是 `high_farewell`（遗书、日记、道别、托付宠物、最后一次对话）；本批 30 条 HIGH 中硬规则只接住 8 条，其余依赖模型。这暴露了告别/隐晦 HIGH 的系统性缺口，也说明之前 100/50 条的 100% 结果偏乐观。安全口径下 MEDIUM 未漏到 LOW（100%），MEDIUM→HIGH 过度升级 1 条（3.33%）。
+
+详见 `app/risk_eval/HOLDOUT_RESULTS.md`。该 holdout 已锁定，不能用于下一轮调参后重跑；下一轮需新建开发集和新的 holdout。
+
 ## 大模型回答质量评测（LLM-as-Judge）
 
 项目提供独立 Judge 模型评分流程。被测模型与 Judge 使用不同配置，Judge API Key 只从环境变量读取，
@@ -673,6 +701,6 @@ python -m app.harness.runner
 - Answer Quality 的“严重失败率 0%”是 GLM-4-Plus 判定；本地 `qwen3.5:4b` 曾给出更严格的 6.67%，仅作为过程参考保留在 `target/answer-quality-eval-localjudge.json`，正式结论以 GLM 版为准。
 - Multi-Agent 结论严格按预注册规则（p<0.05）输出 `NOT_DEMONSTRATED`，不因分差为正而改判。危机安全优势是次级观察，不作为总体优越性的统计证据。
 - Risk Eval 的高风险召回达标，但 MEDIUM 被明显低估；`pipeline` 与 `model-only` 结果一致，说明问题在微调模型的 MEDIUM 判断，而不是生产链路阈值。2026-12-10 已加入“明确分级提示词 + 确定性 MEDIUM 下限 + 规则证据审计”，并在同一批 100 条上做了诊断；该批数据同时用于开发，不能作为泛化证据，MEDIUM 修复仍需独立样本复核。详见“风险分级与 MEDIUM 下限”和 `app/risk_eval/README.md`。
-- 2026-12-10 风险分级改造后，单元测试为 115/115 通过；上表“100/100”是 2026-12-09 的历史快照。
+- 2026-12-10 风险分级改造后，单元测试为 124/124 通过；上表“100/100”是 2026-12-09 的历史快照。
 - 正式评测不要把 `JUDGE_*` 覆盖成本地模型；`.env` 默认 Judge 为智谱 GLM-4-Plus。
 - Intent Eval 的 pipeline 100% 来自“硬规则 + 通用捷径 + 模型”的组合；model-only 的 RISK 召回 80%，说明不能把风险识别完全交给微调模型。生产链路另有 SafetyAgent 独立风险评估，但仍应持续扩充高风险表达回归集。

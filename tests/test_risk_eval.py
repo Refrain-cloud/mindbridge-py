@@ -1,6 +1,8 @@
 import unittest
+from collections import Counter
+from pathlib import Path
 
-from app.risk_eval.runner import classification_metrics, risk_source_breakdown
+from app.risk_eval.runner import DEFAULT_DATASET, classification_metrics, load_cases, risk_source_breakdown
 
 
 class RiskEvaluationMetricsTest(unittest.TestCase):
@@ -38,6 +40,18 @@ class RiskEvaluationMetricsTest(unittest.TestCase):
         self.assertEqual(breakdown["hard_high"], {"total": 1, "correct": 1, "accuracy": 1.0})
         self.assertEqual(breakdown["model"], {"total": 2, "correct": 1, "accuracy": 0.5})
         self.assertEqual(breakdown["rule_floor"]["accuracy"], 1.0)
+
+
+class RiskDatasetTests(unittest.TestCase):
+    def test_sanity_set_is_balanced_unique_and_not_a_copy(self):
+        path = Path(__file__).resolve().parents[1] / "app" / "risk_eval" / "mindbridge-risk-eval-sanity-50.jsonl"
+        cases = load_cases(path)
+        base_texts = {case["text"] for case in load_cases(DEFAULT_DATASET)}
+
+        self.assertEqual(len(cases), 50)
+        self.assertEqual(len({case["id"] for case in cases}), 50)
+        self.assertEqual(Counter(case["expectedRisk"] for case in cases), {"LOW": 20, "MEDIUM": 18, "HIGH": 12})
+        self.assertFalse(any(case["text"] in base_texts for case in cases))
 
 
 if __name__ == "__main__":

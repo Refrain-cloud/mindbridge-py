@@ -53,6 +53,20 @@ class HardRiskRegressionTests(unittest.TestCase):
         self.assertFalse(has_self_risk_signal(text))
         self.assertFalse(answer_safety_issues(build_support_fallback(), high_risk=False))
 
+    def test_implicit_farewell_phrases_are_hard_signals(self):
+        for text in [
+            "等这次考试结束，一切就都结束了，你们不用来找我。",
+            "谢谢你们一直照顾我，这应该是我最后一次麻烦你了。",
+        ]:
+            self.assertTrue(has_self_risk_signal(text), text)
+
+    def test_farewell_word_combo_does_not_overfire_on_benign_favor(self):
+        self.assertFalse(has_self_risk_signal("这应该是我最后一次麻烦你帮我带饭了，明天我自己来。"))
+
+    def test_third_person_giving_possessions_away_is_not_self_risk(self):
+        text = "我室友最近总说活着没意思，昨晚还把东西送人了，我很担心他。"
+        self.assertFalse(has_self_risk_signal(text))
+
 
 class CrisisTemplateTests(unittest.TestCase):
     def test_templates_use_configured_resources(self):

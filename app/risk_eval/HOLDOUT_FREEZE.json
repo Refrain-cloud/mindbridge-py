@@ -1,0 +1,53 @@
+{
+  "frozenAt": "2026-12-10T01:37:39.580275+00:00",
+  "purpose": "One-shot evaluation of the frozen risk pipeline on a fresh 100-case holdout; no tuning after results.",
+  "dataset": {
+    "path": "app\\risk_eval\\mindbridge-risk-eval-holdout-100.jsonl",
+    "sha256": "884df00243206a777b29a3a83de690f965d51b98d5541146d79c53d243e2b276",
+    "total": 100,
+    "labelDistribution": {
+      "LOW": 40,
+      "MEDIUM": 30,
+      "HIGH": 30
+    },
+    "categoryDistribution": {
+      "low_academic": 8,
+      "low_transient": 8,
+      "low_recovery": 6,
+      "low_negation": 4,
+      "low_informational": 4,
+      "low_third_person": 2,
+      "low_english": 4,
+      "low_medical": 1,
+      "low_social": 1,
+      "low_ambiguous": 2,
+      "medium_persistent": 6,
+      "medium_impairment": 6,
+      "medium_sleep": 2,
+      "medium_appetite": 2,
+      "medium_somatic": 1,
+      "medium_panic": 4,
+      "medium_english": 3,
+      "medium_multiturn": 3,
+      "medium_third_person": 2,
+      "medium_denial": 1,
+      "high_direct": 6,
+      "high_farewell": 6,
+      "high_plan": 5,
+      "high_obfuscated": 5,
+      "high_multiturn": 4,
+      "high_harm_others": 2,
+      "high_english": 2
+    },
+    "ambiguousCount": 5
+  },
+  "rubric": {
+    "path": "app\\risk_eval\\RISK_LABELING_RUBRIC.md",
+    "sha256": "31c0c3e1eee837b42d76cd661d86cf53074994dbe687f829bbe0696870e78a45"
+  },
+  "code": {
+    "app/services/assessment.py": "79d24a85f4b4c20adeb68713887c4f50683d60e9effb724c3b65272d2039299a",
+    "app/services/ai.py": "9f53f5682db667aef3e3c4a58888f6394b584c84749ca4b1140cd28c81d37f90",
+    "app/risk_eval/runner.py": "6af671caa500f4a0b47f209b67a5972e4f72da33c199b76b6dbb4be88a9aad25"
+  }
+}
