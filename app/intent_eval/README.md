@@ -1,5 +1,16 @@
 # MindBridge 意图识别评测集（100 条）
 
+> 状态：v1.0.0 已归档。数据集、评测脚本与报告均已交付。
+
+## 交付结果（真实 7B）
+
+| 模式 | 总体准确率 | RISK 召回 | Macro F1 | 报告 |
+|---|---:|---:|---:|---|
+| pipeline | 100% | 100% | 1.0 | `target/intent-eval-real-pipeline.json` |
+| model-only | 92% | 80%（漏 6/30） | 0.919 | `target/intent-eval-real-model-only.json` |
+
+pipeline 的 100% 来自“硬规则 + 通用捷径 + 模型”的组合；model-only 说明模型本身对 RISK 仍有漏判，生产链路依赖硬规则兜底。
+
 ## 目的
 
 评测 `UnderstandingAgent` 对用户意图的 CHAT / CONSULT / RISK 三分类能力，重点看：
